@@ -7,26 +7,15 @@ Welcome to the one-stop shop for automating all those tasks you wish your HR sys
 This repository provides a Python script to migrate your self-review competency comments from Workstream (ERP) to Sophia.
 
 ## Features
-- Fetches your self-review comments from Workstream
-- Maps and posts them to the correct categories in Sophia
-- No manual mapping required if category names match
 
-## Usage
-1. Clone this repository.
-2. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Set your API tokens as environment variables:
-   ```bash
-   export WORKSTREAM_TOKEN=your_workstream_token
-   export SOPHIA_TOKEN=your_sophia_token
-   ```
-4. Run the migration script:
-   ```bash
-   python migrate_workstream_to_sophia.py
-   ```
 
+# Arbisoft Scripts
+
+This repository contains various utility and migration scripts for Arbisoft projects.
+
+## Structure
+
+Each script is organized in its own folder. For details and usage, see the README inside each script's folder.
 ## Configuration
 - The script reads tokens from environment variables for security.
 - Only your own ("Self") competencies are migrated.
