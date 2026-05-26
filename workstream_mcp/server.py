@@ -30,10 +30,41 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import requests
 from mcp.server.fastmcp import FastMCP
 
-BASE_URL = "https://erp.arbisoft.com"
-TIMEOUT = 30
-CREDENTIALS_PATH = pathlib.Path.home() / ".workstream_credentials"
-AUTH_TIMEOUT = 300
+CONFIG_PATH = pathlib.Path.home() / ".workstream_mcp.json"
+
+DEFAULTS: dict[str, Any] = {
+    "base_url": "https://erp.arbisoft.com",
+    "api_timeout": 30,
+    "auth_timeout": 300,
+    "credentials_path": "~/.workstream_credentials",
+    "session_transcripts_dir": "~/.claude/projects",
+    "idle_gap_minutes": 10,
+}
+
+
+def _load_config() -> dict[str, Any]:
+    cfg = dict(DEFAULTS)
+    if CONFIG_PATH.exists():
+        try:
+            user = json.loads(CONFIG_PATH.read_text())
+            cfg.update({k: v for k, v in user.items() if k in DEFAULTS})
+        except (json.JSONDecodeError, OSError):
+            pass
+    env_base = os.environ.get("WORKSTREAM_BASE_URL")
+    if env_base:
+        cfg["base_url"] = env_base
+    env_gap = os.environ.get("WORKSTREAM_IDLE_GAP_MINUTES")
+    if env_gap:
+        cfg["idle_gap_minutes"] = int(env_gap)
+    return cfg
+
+
+CONFIG = _load_config()
+
+BASE_URL: str = CONFIG["base_url"]
+TIMEOUT: int = CONFIG["api_timeout"]
+CREDENTIALS_PATH = pathlib.Path(CONFIG["credentials_path"]).expanduser()
+AUTH_TIMEOUT: int = CONFIG["auth_timeout"]
 
 LOGIN_PAGE = """\
 <!DOCTYPE html>
@@ -325,6 +356,38 @@ def _expand_details(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 mcp = FastMCP("workstream")
+
+
+@mcp.tool()
+def get_config() -> dict[str, Any]:
+    """Show the current MCP server configuration.
+
+    The server reads config from `~/.workstream_mcp.json` on startup.
+    Any field not present in the file uses the default value. Environment
+    variables `WORKSTREAM_BASE_URL` and `WORKSTREAM_IDLE_GAP_MINUTES`
+    override the config file.
+
+    Configurable fields:
+        - `base_url`: Workstream ERP URL. Default "https://erp.arbisoft.com".
+        - `api_timeout`: HTTP request timeout in seconds. Default 30.
+        - `auth_timeout`: Browser auth flow timeout in seconds. Default 300.
+        - `credentials_path`: Where to store the auth token. Default "~/.workstream_credentials".
+        - `session_transcripts_dir`: Directory containing session transcripts
+          (JSONL files with timestamps). Defaults to "~/.claude/projects"
+          (Claude Code). Point this to your tool's transcript directory if
+          using a different MCP client (e.g., Cursor, Windsurf).
+        - `idle_gap_minutes`: Gaps longer than this (in minutes) are excluded
+          from active time in `estimate_session_time`. Default 10. Increase
+          this if you work in longer bursts with pauses between interactions.
+
+    Returns the active config (merged defaults + user overrides + env vars).
+    """
+    return {
+        "config_path": str(CONFIG_PATH),
+        "config_file_exists": CONFIG_PATH.exists(),
+        "active_config": CONFIG,
+        "defaults": DEFAULTS,
+    }
 
 
 @mcp.tool()
@@ -1166,12 +1229,20 @@ def add_daily_log(
          English. Do NOT paste raw commit messages like
          "chore(renewal): assert policyNumber matches parent lineage".
 
-    4. Label rules: labels with `visible_in_other_logs=False` (e.g.,
+    4. Time estimation: call `estimate_session_time` to get accurate
+       active working time from Claude Code transcripts. It scans today's
+       sessions, skips idle gaps over 10 minutes, and groups time by
+       project. Use these numbers instead of guessing hours. You should also
+       cater for time according to the ticket description because some tasks might not require active coding time
+       for example doing code reviews or designing or planning work. You can estimate from the ticket description
+       or ask the user to provide an estimate based on the ticket description if you are not sure.
+
+    5. Label rules: labels with `visible_in_other_logs=False` (e.g.,
        Coding=34) can only be used in team-specific projects, NOT in
        "Other Tasks". Use `get_log_labels` to check. For dev work under
        "Other Tasks", use R&D (44) instead.
 
-    5. To fix an existing entry, use `update_daily_log` to modify
+    6. To fix an existing entry, use `update_daily_log` to modify
        in-place. Do NOT add a duplicate entry — that creates double hours.
 
     Args:
@@ -1377,6 +1448,122 @@ def delete_daily_log(
         f"/api/v1/project-logs/person/person-week-log/save/{week_log_id}/",
         raw,
     )
+
+
+SESSION_TRANSCRIPTS_DIR = pathlib.Path(CONFIG["session_transcripts_dir"]).expanduser()
+IDLE_GAP_THRESHOLD = datetime.timedelta(minutes=CONFIG["idle_gap_minutes"])
+
+
+def _read_session_timestamps(filepath: pathlib.Path) -> list[datetime.datetime]:
+    timestamps: list[datetime.datetime] = []
+    with open(filepath) as f:
+        for line in f:
+            try:
+                obj = json.loads(line)
+                ts = obj.get("timestamp")
+                if not ts and isinstance(obj.get("snapshot"), dict):
+                    ts = obj["snapshot"].get("timestamp")
+                if ts:
+                    dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                    timestamps.append(dt)
+            except (json.JSONDecodeError, ValueError, TypeError):
+                pass
+    timestamps.sort()
+    return timestamps
+
+
+def _calc_active_minutes(timestamps: list[datetime.datetime]) -> int:
+    if len(timestamps) < 2:
+        return 0
+    active = datetime.timedelta(0)
+    for i in range(1, len(timestamps)):
+        gap = timestamps[i] - timestamps[i - 1]
+        if gap <= IDLE_GAP_THRESHOLD:
+            active += gap
+    return round(active.total_seconds() / 60)
+
+
+@mcp.tool()
+def estimate_session_time(date: str | None = None) -> dict[str, Any]:
+    """Estimate working time from Claude Code session transcripts.
+
+    Scans Claude Code conversation transcripts for the given date and
+    calculates active working time per session. Idle gaps longer than
+    the configured threshold (default 10 minutes) are excluded. Users
+    can change this via `idle_gap_minutes` in `~/.workstream_mcp.json`.
+
+    By default, scans Claude Code transcripts at `~/.claude/projects`.
+    If using a different MCP client, set `session_transcripts_dir` in
+    the config file to point to your tool's transcript directory.
+
+    Use this when logging daily work to get accurate time estimates
+    instead of guessing. The results are grouped by project directory
+    so you can map them to the right Workstream project.
+
+    Args:
+        date: Date to scan, "YYYY-MM-DD". Defaults to today.
+
+    Returns:
+        - `date`
+        - `sessions`: list of `{session_id, project, start, end,
+          wall_clock_minutes, active_minutes}`, sorted by start time.
+        - `totals`: per-project active time summaries.
+        - `grand_total_minutes`: total active time across all sessions.
+    """
+    if date is None:
+        date = datetime.date.today().isoformat()
+
+    target_date = datetime.date.fromisoformat(date)
+    sessions: list[dict[str, Any]] = []
+
+    if not SESSION_TRANSCRIPTS_DIR.exists():
+        return {"date": date, "sessions": [], "totals": {}, "grand_total_minutes": 0}
+
+    for proj_dir in SESSION_TRANSCRIPTS_DIR.iterdir():
+        if not proj_dir.is_dir():
+            continue
+        project_name = proj_dir.name.replace("-", "/").lstrip("/")
+        for f in proj_dir.glob("*.jsonl"):
+            mtime = datetime.datetime.fromtimestamp(
+                f.stat().st_mtime, tz=datetime.timezone.utc
+            )
+            if mtime.date() != target_date:
+                continue
+
+            timestamps = _read_session_timestamps(f)
+            if not timestamps:
+                continue
+            if timestamps[0].date() != target_date and timestamps[-1].date() != target_date:
+                continue
+
+            day_ts = [t for t in timestamps if t.date() == target_date]
+            if len(day_ts) < 2:
+                continue
+
+            active = _calc_active_minutes(day_ts)
+            wall = round((day_ts[-1] - day_ts[0]).total_seconds() / 60)
+
+            sessions.append({
+                "session_id": f.stem,
+                "project": project_name,
+                "start": day_ts[0].isoformat(),
+                "end": day_ts[-1].isoformat(),
+                "wall_clock_minutes": wall,
+                "active_minutes": active,
+            })
+
+    sessions.sort(key=lambda s: s["start"])
+
+    totals: dict[str, int] = {}
+    for s in sessions:
+        totals[s["project"]] = totals.get(s["project"], 0) + s["active_minutes"]
+
+    return {
+        "date": date,
+        "sessions": sessions,
+        "totals": totals,
+        "grand_total_minutes": sum(totals.values()),
+    }
 
 
 if __name__ == "__main__":

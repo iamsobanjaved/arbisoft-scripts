@@ -67,6 +67,42 @@ claude mcp add --scope user workstream \
 
 ---
 
+## Configuration
+
+The server works out of the box with sensible defaults. To customize behavior,
+create `~/.workstream_mcp.json` with any of these fields:
+
+```json
+{
+  "idle_gap_minutes": 15,
+  "api_timeout": 60,
+  "auth_timeout": 300,
+  "base_url": "https://erp.arbisoft.com",
+  "credentials_path": "~/.workstream_credentials",
+  "session_transcripts_dir": "~/.claude/projects"
+}
+```
+
+Only include the fields you want to change — everything else uses defaults.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `idle_gap_minutes` | `10` | Gaps longer than this are excluded from active time in `estimate_session_time`. Increase if you work in bursts with pauses (e.g., 15-20 for developers who think between prompts). |
+| `api_timeout` | `30` | HTTP request timeout in seconds for Workstream API calls. |
+| `auth_timeout` | `300` | How long the browser auth flow waits for a token (seconds). |
+| `base_url` | `https://erp.arbisoft.com` | Workstream ERP base URL. |
+| `credentials_path` | `~/.workstream_credentials` | Where the auth token is stored. |
+| `session_transcripts_dir` | `~/.claude/projects` | Directory containing session transcripts (JSONL files with timestamps). Defaults to Claude Code's location. Point to your tool's transcript directory if using Cursor, Windsurf, or another MCP client. |
+
+Environment variables `WORKSTREAM_BASE_URL` and `WORKSTREAM_IDLE_GAP_MINUTES`
+override the config file if set.
+
+Use the `get_config` tool to check your active configuration:
+
+> What's my current Workstream MCP config?
+
+---
+
 ## Organogram
 
 Look up employees, browse teams, and explore org structures.
@@ -116,6 +152,8 @@ Google Calendar to auto-fill meetings and standups.
 | `delete_daily_log(week_log_id, ...)` | Remove a task entry |
 | `get_log_labels()` | List all available labels (Coding, Meeting, etc.) |
 | `get_calendar_events(start, end)` | Get Google Calendar events synced via Workstream |
+| `estimate_session_time(date)` | Estimate active working time from Claude Code transcripts |
+| `get_config()` | Show active server configuration |
 
 ### Try these prompts
 
