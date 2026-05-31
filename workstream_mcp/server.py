@@ -900,6 +900,13 @@ def apply_expense(
         amount_claimed: PKR amount claimed.
         attachment_paths: Local file paths to upload as receipts. Convenience
             shortcut; equivalent to calling `upload_attachment` first.
+            If a SINGLE expense has more than 10 image attachments, first
+            combine them into collages (multiple images tiled into one image)
+            so that 10 or fewer files are uploaded for that expense. This
+            limit is per-expense: do NOT start collaging just because many
+            attachments were provided across several expenses — only collage
+            when one expense on its own exceeds 10 images. Non-image files
+            (e.g. PDFs) are not collaged.
         attachments: Pre-uploaded attachment dicts (from `upload_attachment`).
             If both `attachment_paths` and `attachments` are given, both are
             sent.
