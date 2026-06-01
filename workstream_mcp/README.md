@@ -1,7 +1,8 @@
 # Workstream MCP Server
 
-An MCP server that exposes Arbisoft's Workstream ERP as tools for Claude Code
-(or any MCP client).
+An MCP server that exposes Arbisoft's Workstream ERP as tools for any MCP
+client — Claude Code, Cursor, Windsurf, Claude Desktop, or your own custom
+agentic flow.
 
 ## Modules
 
@@ -24,7 +25,16 @@ source venv/bin/activate   # on Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Add to Claude Code
+### 2. Connect a client
+
+The server speaks MCP over **stdio** — your client launches it as a subprocess
+(`python server.py`) and talks to it over stdin/stdout. Anything that speaks
+MCP can use it. Pick the section that matches your setup.
+
+In every command/config below, replace `/absolute/path/to/arbisoft-scripts`
+with your actual clone path.
+
+#### Claude Code
 
 **Global (all sessions):**
 
@@ -42,28 +52,74 @@ claude mcp add --scope project workstream \
     /absolute/path/to/arbisoft-scripts/workstream_mcp/server.py
 ```
 
-Replace `/absolute/path/to/arbisoft-scripts` with your actual clone path.
-
-### 3. Auto-approve tool calls (optional)
+Auto-approve tool calls so Claude doesn't prompt on every call (optional):
 
 ```bash
 claude mcp add-permission --scope user workstream "mcp__workstream__*"
 ```
 
-### 4. Authenticate
+#### Other MCP clients (Cursor, Windsurf, Claude Desktop, etc.)
 
-Say "authenticate with workstream" in Claude Code. A browser page opens with
-instructions to grab your token. You only need to do this once — the token is
-stored at `~/.workstream_credentials`.
+Most clients configure MCP servers with a JSON entry. Add this to your client's
+MCP config file (the exact location and top-level key vary by client — some use
+`mcpServers`, some `servers`):
 
-Or pass a token directly via environment variable:
-
-```bash
-claude mcp add --scope user workstream \
-  --env WORKSTREAM_TOKEN=your_token_here \
-  -- /absolute/path/to/arbisoft-scripts/venv/bin/python3 \
-    /absolute/path/to/arbisoft-scripts/workstream_mcp/server.py
+```json
+{
+  "mcpServers": {
+    "workstream": {
+      "command": "/absolute/path/to/arbisoft-scripts/venv/bin/python3",
+      "args": ["/absolute/path/to/arbisoft-scripts/workstream_mcp/server.py"],
+      "env": { "WORKSTREAM_TOKEN": "your_token_here" }
+    }
+  }
+}
 ```
+
+The `env` block is optional — if you omit it, use the interactive
+[authentication](#3-authenticate) flow instead.
+
+#### Your own agentic flow
+
+Because it's a standard stdio MCP server, you can drive it from a custom agent
+with any MCP client library — no Claude required. Example with the official
+[Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk):
+
+```python
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+server = StdioServerParameters(
+    command="/absolute/path/to/arbisoft-scripts/venv/bin/python3",
+    args=["/absolute/path/to/arbisoft-scripts/workstream_mcp/server.py"],
+    env={"WORKSTREAM_TOKEN": "your_token_here"},
+)
+
+async with stdio_client(server) as (read, write):
+    async with ClientSession(read, write) as session:
+        await session.initialize()
+        tools = await session.list_tools()              # discover the 25 tools
+        result = await session.call_tool("get_leaves", {"year": 2026})
+```
+
+The same `command` / `args` plug into framework MCP adapters too — e.g.
+LangChain / LangGraph, the OpenAI Agents SDK, or PydanticAI. Point the adapter
+at the venv Python and `server.py`, feed the discovered tool list to your LLM,
+and route tool calls back through the session. Authenticate by setting the
+`WORKSTREAM_TOKEN` env var (the interactive browser flow is convenient in an
+interactive client, but any client can supply the token directly).
+
+### 3. Authenticate
+
+**Interactive (Claude Code and other interactive clients):** say
+"authenticate with workstream". A browser page opens with instructions to grab
+your token. You only need to do this once — the token is stored at
+`~/.workstream_credentials`.
+
+**Token via environment variable (any client, including headless agents):**
+set `WORKSTREAM_TOKEN` in the server's environment — via the `--env` flag
+(Claude Code), the `env` block (JSON config), or `StdioServerParameters`
+(custom flows), as shown above.
 
 ---
 
@@ -255,6 +311,46 @@ Check expense budgets, submit claims with receipts, and track reimbursements.
 | `POST /api/v1/expenses/person_expense/` | `apply_expense` |
 | `DELETE /api/v1/expenses/person_expense/{id}/` | `delete_expense` |
 | `POST /api/v1/core/upload-attachments/` | `upload_attachment` |
+
+---
+
+## How to make it better
+
+This server is most useful when paired with other tools your agent can reach.
+None of these are required, but each one removes guesswork and makes logging,
+linking, and reporting more accurate.
+
+- **Add a ticketing MCP** (Shortcut, Jira, Linear, Asana, …). With one
+  connected, the agent can resolve ticket IDs from branch names, link the
+  right ticket in each log entry, and estimate time on non-coding tasks
+  (planning, design, reviews) from the ticket description instead of guessing.
+
+- **Install a repository CLI** so the agent can discover the work you actually
+  did that day, including reviews:
+  - **GitHub — [`gh`](https://cli.github.com/):** authored PRs
+    (`gh pr list --author @me`) and code reviews you submitted
+    (`gh search prs --reviewed-by @me`).
+  - **GitLab — [`glab`](https://gitlab.com/gitlab-org/cli):** merge requests
+    and review activity.
+  - Bitbucket, Gerrit, etc. — use the equivalent CLI or an MCP if one exists.
+
+  The `add_daily_log` tool already knows how to use these when present; without
+  them it falls back to asking you.
+
+- **Point `session_transcripts_dir` at your client's transcript folder**
+  (see [Configuration](#configuration)). `estimate_session_time` reads those
+  JSONL transcripts to compute active working time. The default is Claude
+  Code's `~/.claude/projects`; set it to Cursor's, Windsurf's, or your own
+  agent's transcript directory so time estimates reflect your real sessions.
+
+- **Tune `idle_gap_minutes`** to match how you work. Longer if you think in
+  bursts with pauses between prompts; shorter if your sessions are continuous.
+
+- **Add your own tools.** Each domain lives in its own module
+  (`directory.py`, `leaves.py`, `expenses.py`, `logs.py`) and registers tools
+  via `@mcp.tool()` on the shared `mcp` instance from `core.py`. To add a
+  capability, create a module, decorate your functions, and import it in
+  `server.py` — that import is all it takes to register the tools.
 
 ---
 
