@@ -9,6 +9,7 @@ Each tool lives in its own folder with its own README. Start there for setup and
 | Folder | What it does |
 | --- | --- |
 | [`workstream_mcp/`](workstream_mcp/README.md) | An MCP server exposing Arbisoft's Workstream ERP (org directory, daily logs, leaves, expenses) as tools for any MCP client — Claude Code, Cursor, Windsurf, or your own agentic flow. |
+| [`commands/`](commands/README.md) | Claude Code helper slash commands for common workflows, e.g. `/log-my-day` to draft your Workstream daily log from your activity. |
 | [`migrate_workstream_to_sophia/`](migrate_workstream_to_sophia/README.md) | A Python script that migrates your self-review competency comments from Workstream to Sophia. |
 
 ## Getting started

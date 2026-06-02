@@ -52,11 +52,21 @@ claude mcp add --scope project workstream \
     /absolute/path/to/arbisoft-scripts/workstream_mcp/server.py
 ```
 
-Auto-approve tool calls so Claude doesn't prompt on every call (optional):
+Auto-approve tool calls so Claude doesn't prompt on every call (optional).
+There's no CLI flag for this — either run `/permissions` inside Claude Code
+and add an allow rule, or add `mcp__workstream` (the bare server name matches
+all of its tools) to the `permissions.allow` array in your `settings.json`:
 
-```bash
-claude mcp add-permission --scope user workstream "mcp__workstream__*"
+```json
+{
+  "permissions": {
+    "allow": ["mcp__workstream"]
+  }
+}
 ```
+
+Use `~/.claude/settings.json` for all projects, or `.claude/settings.json` in
+the repo for project scope.
 
 #### Other MCP clients (Cursor, Windsurf, Claude Desktop, etc.)
 
