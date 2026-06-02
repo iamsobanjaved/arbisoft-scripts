@@ -8,6 +8,14 @@ through a task end to end.
 | --- | --- |
 | `/log-my-day [YYYY-MM-DD]` | Reviews your day — Claude Code sessions, calendar events, and GitHub activity (authored PRs **and** code reviews) — drafts your Workstream daily log, and asks for confirmation before submitting. |
 
+> **`/log-my-day` is a general starting point.** It's deliberately tool-agnostic
+> so it works for everyone out of the box. The real power comes from
+> **personalizing it** for your own stack — wire in Slack scoped to your channels,
+> a ticketing MCP (Shortcut/Jira/Linear) for ticket links, your project-to-Workstream
+> mapping, and so on. See [`examples/log-my-day.personalized.md`](examples/log-my-day.personalized.md)
+> for a worked example you can adapt. Edit your own copy in `~/.claude/commands/`
+> — it's user-level, so changes there are personal and never touch this repo.
+
 ## Install
 
 These are **user-level** commands, so they work in any project. Copy them into
@@ -50,3 +58,16 @@ The prompt the agent runs. Reference user input with $ARGUMENTS.
 ```
 
 Then add it to the table above and re-copy/symlink into `~/.claude/commands/`.
+
+## Examples
+
+The [`examples/`](examples/) folder holds personalized, tool-specific variants
+of the commands above — reference material to copy and adapt, **not** meant to be
+installed as-is (placeholders need filling in). Sensitive values (Slack ids,
+internal channel names, client/project names) are replaced with `<PLACEHOLDER>`
+markers; swap in your own and keep your filled-in copy in `~/.claude/commands/`,
+out of the repo.
+
+| Example | Personalizes |
+| --- | --- |
+| [`log-my-day.personalized.md`](examples/log-my-day.personalized.md) | `/log-my-day` with Slack (scoped to your user id + channels, thread expansion), Shortcut tickets, and a client-project mapping. |
