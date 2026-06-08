@@ -87,12 +87,32 @@ def get_log_labels() -> list[dict[str, Any]]:
     ]
 
 
+def _get_month_weeks(month: int, year: int) -> list[dict[str, Any]]:
+    """Fetch weekly logs for a specific month via the month-list endpoint."""
+    raw = _get(f"/api/v1/project-logs/person/month-list/?month={month:02d}&year={year}")
+    weeks = []
+    for wl in raw:
+        weeks.append({
+            "id": wl["id"],
+            "week_starting": wl.get("week_starting"),
+            "week_ending": wl.get("week_ending"),
+            "year": wl.get("year"),
+            "is_completed": wl.get("is_completed"),
+            "is_disabled": wl.get("is_disabled"),
+            "calculated_total_hours": wl.get("calculated_total_hours"),
+            "description": wl.get("description"),
+        })
+    return weeks
+
+
 @mcp.tool()
-def get_weekly_log_list(year: int | None = None) -> dict[str, Any]:
-    """List all weekly logs for a year, grouped by month.
+def get_weekly_log_list(year: int | None = None, month: int | None = None) -> dict[str, Any]:
+    """List all weekly logs for a year (or a single month), newest first.
 
     Args:
         year: Calendar year (e.g., 2026). Defaults to the current year.
+        month: Month number 1-12. If given, only that month is returned.
+            If omitted, all months up to the current month are fetched.
 
     Returns:
         - `year`
@@ -100,53 +120,45 @@ def get_weekly_log_list(year: int | None = None) -> dict[str, Any]:
           is_completed, calculated_total_hours, description}`, newest first.
           Pass `id` to `get_weekly_log` to fetch the full week.
     """
+    today = datetime.date.today()
     if year is None:
-        year = datetime.date.today().year
-    raw = _get(f"/api/v1/project-logs/person/list/?year={year}")
+        year = today.year
+
+    if month is not None:
+        months = [month]
+    else:
+        last_month = today.month if year == today.year else 12
+        months = list(range(1, last_month + 1))
 
     weeks: list[dict[str, Any]] = []
-    for group in raw.get("person_week_logs", []):
-        for wl in group.get("months_log", []):
-            weeks.append({
-                "id": wl["id"],
-                "week_starting": wl.get("week_starting"),
-                "week_ending": wl.get("week_ending"),
-                "year": wl.get("year"),
-                "is_completed": wl.get("is_completed"),
-                "is_disabled": wl.get("is_disabled"),
-                "calculated_total_hours": wl.get("calculated_total_hours"),
-                "description": wl.get("description"),
-            })
+    for m in months:
+        weeks.extend(_get_month_weeks(m, year))
+
+    weeks.sort(key=lambda w: w["id"], reverse=True)
     return {"year": year, "weeks": weeks}
+
+
+def _parse_week_date(label: str, year: int) -> datetime.date:
+    for fmt in ("%a, %b %d, %Y", "%a, %b %d %Y"):
+        try:
+            return datetime.datetime.strptime(f"{label}, {year}", fmt).date()
+        except ValueError:
+            pass
+    raise ValueError(f"Cannot parse week date: {label!r}")
 
 
 def _resolve_week_log_id(date: str) -> int | None:
     """Find the week log id whose week range contains `date` ("YYYY-MM-DD")."""
     target = datetime.date.fromisoformat(date)
-    year_data = _get(f"/api/v1/project-logs/person/list/?year={target.year}")
-    for group in year_data.get("person_week_logs", []):
-        for wl in group.get("months_log", []):
-            wl_year = wl.get("year", target.year)
-            ws = wl.get("week_starting", "")
-            we = wl.get("week_ending", "")
-            try:
-                start = datetime.datetime.strptime(
-                    f"{ws}, {wl_year}", "%a, %b %d, %Y"
-                ).date()
-            except ValueError:
-                start = datetime.datetime.strptime(
-                    f"{ws} {wl_year}", "%a, %b %d %Y"
-                ).date()
-            try:
-                end = datetime.datetime.strptime(
-                    f"{we}, {wl_year}", "%a, %b %d, %Y"
-                ).date()
-            except ValueError:
-                end = datetime.datetime.strptime(
-                    f"{we} {wl_year}", "%a, %b %d %Y"
-                ).date()
-            if start <= target <= end:
-                return wl["id"]
+    for wl in _get_month_weeks(target.month, target.year):
+        wl_year = wl.get("year", target.year)
+        try:
+            start = _parse_week_date(wl.get("week_starting", ""), wl_year)
+            end = _parse_week_date(wl.get("week_ending", ""), wl_year)
+        except ValueError:
+            continue
+        if start <= target <= end:
+            return wl["id"]
     return None
 
 
